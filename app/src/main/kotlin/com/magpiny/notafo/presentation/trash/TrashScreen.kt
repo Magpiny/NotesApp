@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,6 +18,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magpiny.notafo.R
 import com.magpiny.notafo.core.dimensions
+import com.magpiny.notafo.presentation.components.EmptyState
 import com.magpiny.notafo.presentation.home.NoteCard
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -51,9 +53,12 @@ fun TrashScreen(
                 CircularProgressIndicator()
             }
         } else if (state.notes.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No notes in trash")
-            }
+            EmptyState(
+                icon = Icons.Default.Delete,
+                title = "Trash is Empty",
+                message = "Deleted notes will appear here before permanent deletion.",
+                modifier = Modifier.padding(padding)
+            )
         } else {
             LazyVerticalStaggeredGrid(
                 columns = StaggeredGridCells.Fixed(2),
@@ -64,8 +69,8 @@ fun TrashScreen(
             ) {
                 items(state.notes, key = { it.id }) { note ->
                     NoteCard(
-                        note = note,
-                        onClick = { /* Maybe show preview or restore dialog */ },
+                        note = if (note.isLocked) note.copy(title = "🔒 Vault note") else note,
+                        onClick = { },
                         onCopy = { },
                         onLock = { },
                         onDelete = { viewModel.deletePermanently(note) },

@@ -6,6 +6,13 @@ plugins {
     alias(libs.plugins.kotlinCompose)
     alias(libs.plugins.androidJunit5)
     alias(libs.plugins.roborazziPlugin)
+    alias(libs.plugins.androidxRoom)
+}
+
+// Exports Room schemas (KSP-aware) so migrations can be verified with MigrationTestHelper.
+// The plugin also wires the schema folder into androidTest assets automatically.
+room {
+    schemaDirectory("$projectDir/schemas")
 }
 
 android {
@@ -16,15 +23,9 @@ android {
         applicationId = "com.magpiny.notafo"
         minSdk = 33
         targetSdk = 37
-        versionCode = 2
-        versionName = "2.5.2"
+        versionCode = 5
+        versionName = "2.5.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        javaCompileOptions {
-            annotationProcessorOptions {
-                arguments += mapOf("room.schemaLocation" to "$projectDir/schemas")
-            }
-        }
     }
 
     buildTypes {
@@ -113,6 +114,7 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.arch.testing)
+    androidTestImplementation(libs.androidx.room.testing)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.mockk.android)

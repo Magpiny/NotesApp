@@ -35,4 +35,7 @@
     <string name="monthly">每月</string>
     <string name="tomorrow">明天</string>
     <string name="clear">清除</string>
+    <string name="widget_name">Notafo 笔记</string>
+    <string name="widget_description">快速新建笔记并查看最近的笔记</string>
+    <string name="widget_empty">暂无笔记</string>
 </resources>

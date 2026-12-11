@@ -39,11 +39,10 @@ class TaskRepositoryImpl @Inject constructor(
 
     override suspend fun saveTask(task: Task): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            dao.insertTask(task.toEntity())
-            // Also insert/update subtasks if any
-            task.subtasks.forEach { subtask ->
-                dao.insertSubtask(subtask.toEntity())
-            }
+            dao.upsertTaskWithSubtasks(
+                task = task.toEntity(),
+                subtasks = task.subtasks.map { it.copy(taskId = task.id).toEntity() },
+            )
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
@@ -52,13 +51,8 @@ class TaskRepositoryImpl @Inject constructor(
 
     override suspend fun updateTasks(tasks: List<Task>): Result<Unit> = withContext(Dispatchers.IO) {
         try {
+            // Reordering only touches task rows; subtasks are left untouched.
             dao.updateTasks(tasks.map { it.toEntity() })
-            // Subtasks update logic could be more complex (syncing), but keeping it simple for now
-            tasks.forEach { task ->
-                task.subtasks.forEach { subtask ->
-                    dao.insertSubtask(subtask.toEntity())
-                }
-            }
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)

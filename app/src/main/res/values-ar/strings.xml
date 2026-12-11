@@ -36,4 +36,7 @@
     <string name="monthly">شهرياً</string>
     <string name="tomorrow">غداً</string>
     <string name="clear">مسح</string>
+    <string name="widget_name">ملاحظات Notafo</string>
+    <string name="widget_description">أنشئ ملاحظة بسرعة وانتقل إلى ملاحظاتك الأخيرة</string>
+    <string name="widget_empty">لا توجد ملاحظات بعد</string>
 </resources>

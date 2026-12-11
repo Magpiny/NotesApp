@@ -1,20 +1,20 @@
 package com.magpiny.notafo.presentation.editor
 
-import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.magpiny.notafo.core.*
+import com.magpiny.notafo.core.security.VaultSession
 import com.magpiny.notafo.domain.model.*
 import com.magpiny.notafo.domain.usecase.*
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import com.magpiny.notafo.domain.model.Task
-import com.magpiny.notafo.domain.model.TaskPriority
-import com.magpiny.notafo.domain.model.TaskStatus
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.UUID
 import javax.inject.Inject
@@ -25,6 +25,7 @@ data class EditorUiState(
     val content: String = "",
     val color: Long = 0xFFFFFFFFL,
     val isPinned: Boolean = false,
+    val isLocked: Boolean = false,
     val labels: List<String> = emptyList(),
     val attachments: List<Attachment> = emptyList(),
     val isLoading: Boolean = false,
@@ -44,31 +45,53 @@ sealed interface EditorUiEvent {
 
 data class EditSession(val title: String, val content: String)
 
+/** The user-editable fields that are persisted. Used to skip no-op saves. */
+private data class NoteDraft(
+    val title: String,
+    val content: String,
+    val color: Long,
+    val isPinned: Boolean,
+    val labels: List<String>,
+)
+
+private fun EditorUiState.toDraft() = NoteDraft(title, content, color, isPinned, labels)
+
 /**
  * ViewModel managing the Note Editor, auto-saving, and undo/redo stacks.
+ *
+ * Saving always starts from the note as it was loaded ([persistedNote]) so that fields the
+ * editor doesn't own (`isLocked`, `isArchived`, `createdAt`, `position`, `notebookId`) are
+ * preserved. Opening a note just to read it never writes to the database.
  */
 @OptIn(FlowPreview::class)
 @HiltViewModel
 class EditorViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
-    @param:ApplicationContext private val context: Context,
     private val getNoteByIdUseCase: GetNoteByIdUseCase,
     private val saveNoteUseCase: SaveNoteUseCase,
     private val moveNoteToTrashUseCase: MoveNoteToTrashUseCase,
     private val saveTaskUseCase: SaveTaskUseCase,
     private val linkTaskToNoteUseCase: LinkTaskToNoteUseCase,
+    private val getTasksForNoteUseCase: GetTasksForNoteUseCase,
     private val getAttachmentsUseCase: GetAttachmentsUseCase,
     private val saveAttachmentUseCase: SaveAttachmentUseCase,
     private val deleteAttachmentUseCase: DeleteAttachmentUseCase,
+    private val attachmentStorage: AttachmentStorage,
     private val audioRecorder: AudioRecorder,
     private val audioPlayer: AudioPlayer,
-    private val ttsManager: TextToSpeechManager
+    private val ttsManager: TextToSpeechManager,
+    private val vaultSession: VaultSession,
 ) : ViewModel() {
 
-    private val noteId: String? = savedStateHandle["noteId"]
-    val isExistingNote = !noteId.isNullOrBlank()
+    private val noteId: String? = savedStateHandle.get<String>(ARG_NOTE_ID)?.takeIf { it.isNotBlank() }
+    val isExistingNote = noteId != null
 
-    private val _uiState = MutableStateFlow(EditorUiState())
+    /** True when the editor was opened from the Vault: new notes created here are locked. */
+    private val openedFromVault: Boolean = savedStateHandle.get<Boolean>(ARG_VAULT) ?: false
+
+    private val _uiState = MutableStateFlow(
+        EditorUiState(id = noteId ?: UUID.randomUUID().toString(), isLocked = openedFromVault)
+    )
     val uiState = _uiState.asStateFlow()
 
     private val _events = MutableSharedFlow<EditorUiEvent>()
@@ -81,12 +104,22 @@ class EditorViewModel @Inject constructor(
     private var isUndoingRedoing = false
     private var currentRecordingFile: File? = null
 
+    /** The note as it currently exists in the database (null for a brand-new, never-saved note). */
+    private var persistedNote: Note? = null
+    private var lastSavedDraft: NoteDraft? = null
+    private val saveMutex = Mutex()
+    private val createdAt = System.currentTimeMillis()
+
+    /** Auto-save is suspended until an existing note has finished loading. */
+    private var isReady = !isExistingNote
+
     init {
         loadNote()
         setupAutoSave()
         setupUndoRedo()
-        loadAttachments()
+        observeAttachments()
         observeAudioPlayback()
+        observeVaultLock()
     }
 
     private fun observeAudioPlayback() {
@@ -101,64 +134,88 @@ class EditorViewModel @Inject constructor(
         }.launchIn(viewModelScope)
     }
 
-    private fun loadAttachments() {
-        if (noteId != null) {
-            getAttachmentsUseCase(noteId).onEach { attachments ->
+    /** Closes a vault note as soon as the vault re-locks (e.g. app was in the background too long). */
+    private fun observeVaultLock() {
+        vaultSession.isUnlocked
+            .drop(1)
+            .filter { unlocked -> !unlocked && _uiState.value.isLocked }
+            .onEach {
+                if (isReady) saveCurrentNote(_uiState.value)
+                _events.emit(EditorUiEvent.NavigateBack)
+            }
+            .launchIn(viewModelScope)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun observeAttachments() {
+        _uiState
+            .map { it.id }
+            .distinctUntilChanged()
+            .flatMapLatest { id -> getAttachmentsUseCase(id) }
+            .onEach { attachments ->
                 _uiState.update { it.copy(attachments = attachments) }
-            }.launchIn(viewModelScope)
-        }
+            }
+            .launchIn(viewModelScope)
     }
 
     private fun loadNote() {
-        if (noteId != null && noteId.isNotBlank()) {
-            viewModelScope.launch {
-                _uiState.update { it.copy(isLoading = true) }
-                getNoteByIdUseCase(noteId).onSuccess { note ->
-                    _uiState.update {
-                        it.copy(
-                            id = note.id,
-                            title = note.title,
-                            content = note.content,
-                            color = note.color,
-                            isPinned = note.isPinned,
-                            labels = note.labels,
-                            isLoading = false
-                        )
-                    }
-                    pushUndoState(note.title, note.content)
-                }.onFailure {
-                    _events.emit(EditorUiEvent.ShowSnackbar("Failed to load note"))
-                    _uiState.update { it.copy(isLoading = false) }
-                }
-            }
-        } else {
-            // New note - ensure we have a fresh undo state
+        val id = noteId
+        if (id == null) {
             pushUndoState("", "")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true) }
+            getNoteByIdUseCase(id).onSuccess { note ->
+                if (note.isLocked && !vaultSession.isUnlocked.value) {
+                    // Defense in depth: vault notes are only viewable after authentication.
+                    _events.emit(EditorUiEvent.NavigateBack)
+                    return@onSuccess
+                }
+                val cleanContent = note.content.replace(RAW_IMAGE_MARKDOWN_REGEX, "").trimEnd()
+                persistedNote = note
+                _uiState.update {
+                    it.copy(
+                        id = note.id,
+                        title = note.title,
+                        content = cleanContent,
+                        color = note.color,
+                        isPinned = note.isPinned,
+                        isLocked = note.isLocked,
+                        labels = note.labels,
+                        wordCount = countWords(cleanContent),
+                        charCount = cleanContent.length,
+                        isLoading = false
+                    )
+                }
+                lastSavedDraft = _uiState.value.toDraft()
+                pushUndoState(note.title, note.content)
+                isReady = true
+            }.onFailure {
+                _events.emit(EditorUiEvent.ShowSnackbar("Failed to load note"))
+                _uiState.update { it.copy(isLoading = false) }
+            }
         }
     }
 
     private fun setupAutoSave() {
-        viewModelScope.launch {
-            _uiState
-                .debounce(Constants.DEBOUNCE_AUTO_SAVE_MS)
-                .collect { state ->
-                    if (state.title.isNotBlank() || state.content.isNotBlank()) {
-                        saveCurrentNote(state)
-                    }
-                }
-        }
+        _uiState
+            .map { it.toDraft() }
+            .distinctUntilChanged()
+            .debounce(Constants.DEBOUNCE_AUTO_SAVE_MS)
+            .onEach { saveCurrentNote(_uiState.value) }
+            .launchIn(viewModelScope)
     }
 
     private fun setupUndoRedo() {
-        viewModelScope.launch {
-            _uiState
-                .debounce(1000L) // Push to undo stack after 1 second of inactivity
-                .collect { state ->
-                    if (!isUndoingRedoing) {
-                        pushUndoState(state.title, state.content)
-                    }
+        _uiState
+            .debounce(UNDO_SNAPSHOT_DELAY_MS) // Push to undo stack after 1 second of inactivity
+            .onEach { state ->
+                if (!isUndoingRedoing) {
+                    pushUndoState(state.title, state.content)
                 }
-        }
+            }
+            .launchIn(viewModelScope)
     }
 
     fun onTitleChange(newTitle: String) {
@@ -202,8 +259,9 @@ class EditorViewModel @Inject constructor(
             }
         }
 
-        val words = if (finalContent.isBlank()) 0 else finalContent.trim().split("\\s+".toRegex()).size
-        _uiState.update { it.copy(content = finalContent, wordCount = words, charCount = finalContent.length) }
+        _uiState.update {
+            it.copy(content = finalContent, wordCount = countWords(finalContent), charCount = finalContent.length)
+        }
     }
 
     fun togglePin() {
@@ -215,59 +273,93 @@ class EditorViewModel @Inject constructor(
     }
 
     fun addLabel(label: String) {
-        if (label.isBlank()) return
-        val currentLabels = _uiState.value.labels
-        if (!currentLabels.contains(label)) {
-            _uiState.update { it.copy(labels = currentLabels + label) }
+        val trimmed = label.trim()
+        if (trimmed.isBlank()) return
+        _uiState.update { state ->
+            if (state.labels.contains(trimmed)) state else state.copy(labels = state.labels + trimmed)
         }
     }
 
     fun removeLabel(label: String) {
-        val currentLabels = _uiState.value.labels
-        _uiState.update { it.copy(labels = currentLabels - label) }
+        _uiState.update { it.copy(labels = it.labels - label) }
     }
 
-    fun addAttachment(uri: String, type: AttachmentType) {
-        viewModelScope.launch {
-            // Ensure the note is saved before adding an attachment due to foreign key constraint
-            saveCurrentNote(_uiState.value)
-
-            val attachment = Attachment(
-                id = UUID.randomUUID().toString(),
-                noteId = _uiState.value.id,
-                localPath = uri,
-                type = type,
-                createdAt = System.currentTimeMillis()
-            )
-            saveAttachmentUseCase(attachment)
+    private suspend fun ensureReady() {
+        while (!isReady) {
+            delay(50)
         }
+    }
+
+    /** Copies a picked image into app storage, then attaches it to the note. */
+    fun addImage(sourceUri: String) {
+        viewModelScope.launch {
+            try {
+                val path = attachmentStorage.importImage(sourceUri)
+                attach(path, AttachmentType.IMAGE)
+            } catch (e: Exception) {
+                _events.emit(EditorUiEvent.ShowSnackbar("Failed to add image"))
+            }
+        }
+    }
+
+    private suspend fun attach(path: String, type: AttachmentType) {
+        ensureReady()
+        if (!saveCurrentNote(_uiState.value, force = true)) {
+            attachmentStorage.delete(path)
+            _events.emit(EditorUiEvent.ShowSnackbar("Failed to save attachment"))
+            return
+        }
+        val targetNoteId = persistedNote?.id ?: _uiState.value.id
+        val attachment = Attachment(
+            id = UUID.randomUUID().toString(),
+            noteId = targetNoteId,
+            localPath = path,
+            type = type,
+            createdAt = System.currentTimeMillis()
+        )
+        saveAttachmentUseCase(attachment)
+            .onSuccess {
+                _uiState.update { state ->
+                    if (state.attachments.any { it.id == attachment.id }) state
+                    else state.copy(attachments = state.attachments + attachment)
+                }
+            }
+            .onFailure {
+                attachmentStorage.delete(path)
+                _events.emit(EditorUiEvent.ShowSnackbar("Failed to save attachment"))
+            }
     }
 
     fun deleteAttachment(attachment: Attachment) {
         viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(attachments = state.attachments.filterNot { it.id == attachment.id })
+            }
             deleteAttachmentUseCase(attachment)
         }
     }
 
     fun startRecording() {
         try {
-            val file = File(context.cacheDir, "audio_${UUID.randomUUID()}.m4a")
+            val file = attachmentStorage.newAudioFile()
             currentRecordingFile = file
             audioRecorder.start(file)
             _uiState.update { it.copy(isRecording = true, recordingWaveform = emptyList()) }
-            
-            // Start amplitude tracking
+
+            // Start amplitude tracking (bounded so long recordings don't grow memory unbounded)
             viewModelScope.launch {
                 while (_uiState.value.isRecording) {
                     val amplitude = audioRecorder.getMaxAmplitude()
                     val normalized = (amplitude.toFloat() / 32767f).coerceIn(0f, 1f)
-                    _uiState.update { 
-                        it.copy(recordingWaveform = it.recordingWaveform + normalized) 
+                    _uiState.update {
+                        it.copy(recordingWaveform = (it.recordingWaveform + normalized).takeLast(MAX_WAVEFORM_POINTS))
                     }
-                    kotlinx.coroutines.delay(100)
+                    delay(100)
                 }
             }
         } catch (e: Exception) {
+            currentRecordingFile?.delete()
+            currentRecordingFile = null
             viewModelScope.launch {
                 _events.emit(EditorUiEvent.ShowSnackbar("Failed to start recording"))
             }
@@ -275,13 +367,14 @@ class EditorViewModel @Inject constructor(
     }
 
     fun stopRecording() {
+        val file = currentRecordingFile
+        currentRecordingFile = null
+        _uiState.update { it.copy(isRecording = false) }
         try {
             audioRecorder.stop()
-            _uiState.update { it.copy(isRecording = false) }
-            currentRecordingFile?.let { file ->
-                addAttachment(file.absolutePath, AttachmentType.AUDIO)
-            }
+            if (file != null) viewModelScope.launch { attach(file.absolutePath, AttachmentType.AUDIO) }
         } catch (e: Exception) {
+            file?.delete()
             viewModelScope.launch {
                 _events.emit(EditorUiEvent.ShowSnackbar("Failed to stop recording"))
             }
@@ -333,10 +426,10 @@ class EditorViewModel @Inject constructor(
         if (!isUndoingRedoing) {
             redoStack.clear()
         }
-        
+
         undoStack.addLast(session)
         lastPushedSession = session
-        
+
         if (undoStack.size > Constants.MAX_UNDO_STACK_SIZE) {
             undoStack.removeFirst()
         }
@@ -347,7 +440,7 @@ class EditorViewModel @Inject constructor(
             isUndoingRedoing = true
             val current = undoStack.removeLast()
             redoStack.addLast(current)
-            
+
             val previous = undoStack.last()
             _uiState.update { it.copy(title = previous.title, content = previous.content) }
             lastPushedSession = previous
@@ -360,7 +453,7 @@ class EditorViewModel @Inject constructor(
             isUndoingRedoing = true
             val next = redoStack.removeLast()
             undoStack.addLast(next)
-            
+
             _uiState.update { it.copy(title = next.title, content = next.content) }
             lastPushedSession = next
             isUndoingRedoing = false
@@ -369,89 +462,144 @@ class EditorViewModel @Inject constructor(
 
     fun saveAndExit() {
         viewModelScope.launch {
-            saveCurrentNote(_uiState.value)
+            if (isReady) saveCurrentNote(_uiState.value)
             _events.emit(EditorUiEvent.NavigateBack)
         }
     }
 
     fun archiveNote() {
         viewModelScope.launch {
-            val state = _uiState.value
-            val note = Note(
-                id = state.id,
-                title = state.title,
-                content = state.content,
-                createdAt = System.currentTimeMillis(),
-                updatedAt = System.currentTimeMillis(),
-                color = state.color,
-                isPinned = state.isPinned,
-                isTrashed = false,
-                isArchived = true,
-                labels = emptyList(),
-                notebookId = null
-            )
-            saveNoteUseCase(note)
-            _events.emit(EditorUiEvent.NavigateBack)
+            if (!isReady) return@launch
+            val result = saveMutex.withLock {
+                val note = buildNote(_uiState.value).copy(isArchived = true)
+                saveNoteUseCase(note).onSuccess {
+                    persistedNote = note
+                    lastSavedDraft = _uiState.value.toDraft()
+                }
+            }
+            result.onSuccess { _events.emit(EditorUiEvent.NavigateBack) }
+                .onFailure { _events.emit(EditorUiEvent.ShowSnackbar("Failed to archive note")) }
         }
     }
 
     fun deleteNote() {
         viewModelScope.launch {
-            moveNoteToTrashUseCase(_uiState.value.id)
+            if (persistedNote != null) moveNoteToTrashUseCase(_uiState.value.id)
             _events.emit(EditorUiEvent.NavigateBack)
         }
     }
 
     private suspend fun syncInlineTasks(content: String, noteId: String) {
         val taskRegex = Regex("- \\[([ x])] (.*)")
-        taskRegex.findAll(content).forEach { match ->
+        val matches = taskRegex.findAll(content).toList()
+        if (matches.isEmpty()) return
+
+        val existingTasks = runCatching { getTasksForNoteUseCase(noteId).first() }.getOrDefault(emptyList())
+        val existingTaskMap = existingTasks.associateBy { it.title.trim() }
+
+        matches.forEach { match ->
             val isCompleted = match.groupValues[1] == "x"
-            val title = match.groupValues[2]
-            
-            // For now, we create a new task if it doesn't exist (basic heuristic)
-            val task = Task(
-                id = UUID.randomUUID().toString(),
-                title = title,
-                description = "Linked from note: ${_uiState.value.title}",
-                status = if (isCompleted) TaskStatus.COMPLETED else TaskStatus.TODO,
-                priority = TaskPriority.MEDIUM,
-                dueDate = null,
-                position = 0,
-                projectId = null,
-                createdAt = System.currentTimeMillis(),
-                updatedAt = System.currentTimeMillis()
-            )
-            
-            saveTaskUseCase(task).onSuccess {
-                linkTaskToNoteUseCase(task.id, noteId)
+            val title = match.groupValues[2].trim()
+            if (title.isBlank()) return@forEach
+
+            val newStatus = if (isCompleted) TaskStatus.COMPLETED else TaskStatus.TODO
+            val existingTask = existingTaskMap[title]
+
+            if (existingTask != null) {
+                if (existingTask.status != newStatus) {
+                    saveTaskUseCase(existingTask.copy(status = newStatus, updatedAt = System.currentTimeMillis()))
+                }
+            } else {
+                val task = Task(
+                    id = UUID.randomUUID().toString(),
+                    title = title,
+                    description = "Linked from note: ${_uiState.value.title}",
+                    status = newStatus,
+                    priority = TaskPriority.MEDIUM,
+                    dueDate = null,
+                    position = 0,
+                    projectId = null,
+                    createdAt = System.currentTimeMillis(),
+                    updatedAt = System.currentTimeMillis()
+                )
+
+                saveTaskUseCase(task).onSuccess {
+                    linkTaskToNoteUseCase(task.id, noteId)
+                }
             }
         }
     }
 
-    private suspend fun saveCurrentNote(state: EditorUiState) {
-        val noteId = state.id
-        val note = Note(
-            id = noteId,
-            title = state.title,
-            content = state.content,
-            createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis(),
+    /** Builds the note to persist, starting from the stored note so unrelated fields are preserved. */
+    private fun buildNote(state: EditorUiState): Note {
+        val now = System.currentTimeMillis()
+        val base = persistedNote ?: Note(
+            id = state.id,
+            title = "",
+            content = "",
+            createdAt = createdAt,
+            updatedAt = now,
             color = state.color,
-            isPinned = state.isPinned,
+            isPinned = false,
             isTrashed = false,
             isArchived = false,
-            labels = state.labels,
-            notebookId = null
+            isLocked = openedFromVault,
+            labels = emptyList(),
+            notebookId = null,
         )
-        saveNoteUseCase(note).onSuccess {
-            // TODO: Fix duplicate task creation before re-enabling sync
-            // syncInlineTasks(state.content, noteId)
-        }
+        return base.copy(
+            title = state.title,
+            content = state.content,
+            color = state.color,
+            isPinned = state.isPinned,
+            labels = state.labels,
+            updatedAt = now,
+        )
     }
+
+    /**
+     * Persists the current state. Returns true if the note exists in the database afterwards.
+     * Skips the write when nothing changed (or when a new note is still empty) unless [force] is set.
+     */
+    private suspend fun saveCurrentNote(state: EditorUiState, force: Boolean = false): Boolean =
+        saveMutex.withLock {
+            if (!isReady) return@withLock false
+            val draft = state.toDraft()
+            val unchanged = draft == lastSavedDraft
+            val isEmptyNewNote = persistedNote == null && state.title.isBlank() && state.content.isBlank()
+            if (!force && (unchanged || isEmptyNewNote)) return@withLock persistedNote != null
+            if (force && unchanged && persistedNote != null) return@withLock true
+
+            val note = buildNote(state)
+            saveNoteUseCase(note)
+                .onSuccess {
+                    persistedNote = note
+                    lastSavedDraft = draft
+                    syncInlineTasks(state.content, note.id)
+                }
+                .onFailure { _events.emit(EditorUiEvent.ShowSnackbar("Failed to save note")) }
+                .isSuccess
+        }
+
+    private fun countWords(text: String): Int =
+        if (text.isBlank()) 0 else text.trim().split(WHITESPACE).size
 
     override fun onCleared() {
         super.onCleared()
-        ttsManager.shutdown()
-        // audioPlayer.stop() // Removed for background playback
+        // TextToSpeechManager is an app-wide singleton: stop, never shut it down from a screen.
+        ttsManager.stop()
+        if (_uiState.value.isRecording) {
+            runCatching { audioRecorder.stop() }
+        }
+        // audioPlayer is intentionally not stopped to allow background playback.
+    }
+
+    companion object {
+        const val ARG_NOTE_ID = "noteId"
+        const val ARG_VAULT = "vault"
+        private const val UNDO_SNAPSHOT_DELAY_MS = 1000L
+        private const val MAX_WAVEFORM_POINTS = 200
+        private val WHITESPACE = "\\s+".toRegex()
+        private val RAW_IMAGE_MARKDOWN_REGEX = Regex("\n?!\\[image\\]\\(file://.*?\\)\n?")
     }
 }

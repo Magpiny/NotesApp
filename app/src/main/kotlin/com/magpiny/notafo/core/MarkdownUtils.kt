@@ -21,6 +21,10 @@ data class MarkdownParseResult(
  * If [stripMarkers] is true, formatting characters are removed from the result.
  */
 fun parseMarkdown(text: String, stripMarkers: Boolean = false): MarkdownParseResult {
+    if (text.isEmpty()) {
+        return MarkdownParseResult(AnnotatedString(""), OffsetMapping.Identity)
+    }
+
     if (!stripMarkers) {
         val annotatedString = buildAnnotatedString {
             append(text)
@@ -148,7 +152,10 @@ fun parseMarkdown(text: String, stripMarkers: Boolean = false): MarkdownParseRes
 
         mapping = object : OffsetMapping {
             override fun originalToTransformed(offset: Int): Int = originalToTransformed[offset.coerceIn(0, text.length)]
-            override fun transformedToOriginal(offset: Int): Int = transformedToOriginal[offset.coerceIn(0, transformedToOriginal.size - 1)]
+            override fun transformedToOriginal(offset: Int): Int {
+                val maxIdx = (transformedToOriginal.size - 1).coerceAtLeast(0)
+                return transformedToOriginal[offset.coerceIn(0, maxIdx)]
+            }
         }
     }
     
@@ -189,7 +196,8 @@ private val styles = listOf(
     MarkdownStyle(Regex("~(.*?)~"), SpanStyle(textDecoration = TextDecoration.LineThrough)),
     MarkdownStyle(Regex("`(.*?)`"), SpanStyle(fontFamily = FontFamily.Monospace, background = Color.LightGray.copy(alpha = 0.2f))),
     
-    // Links
+    // Images & Links
+    MarkdownStyle(Regex("!\\[(.*?)\\]\\((.*?)\\)"), SpanStyle(color = Color(0xFF00796B), fontWeight = FontWeight.Medium), MarkdownType.LINK),
     MarkdownStyle(Regex("\\[(.*?)\\]\\((.*?)\\)"), SpanStyle(color = Color(0xFF2196F3), textDecoration = TextDecoration.Underline), MarkdownType.LINK),
     
     // Lists

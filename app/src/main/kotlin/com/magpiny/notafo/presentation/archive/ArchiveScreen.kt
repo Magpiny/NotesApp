@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -16,6 +17,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magpiny.notafo.R
 import com.magpiny.notafo.core.dimensions
+import com.magpiny.notafo.presentation.components.EmptyState
 import com.magpiny.notafo.presentation.home.NoteCard
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -44,9 +46,12 @@ fun ArchiveScreen(
                 CircularProgressIndicator()
             }
         } else if (state.notes.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No archived notes")
-            }
+            EmptyState(
+                icon = Icons.Default.Archive,
+                title = "No Archived Notes",
+                message = "Notes you archive will stay stored here safely out of your main feed.",
+                modifier = Modifier.padding(padding)
+            )
         } else {
             LazyVerticalStaggeredGrid(
                 columns = StaggeredGridCells.Fixed(2),

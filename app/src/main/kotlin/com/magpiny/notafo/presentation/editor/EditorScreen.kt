@@ -47,8 +47,16 @@ import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.markdownAnnotator
 import com.mikepenz.markdown.model.markdownAnnotatorConfig
 import com.magpiny.notafo.presentation.components.ColorPicker
+import com.magpiny.notafo.presentation.components.SecureWindowEffect
 import com.magpiny.notafo.presentation.components.WaveformVisualizer
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 
 /**
  * Full-screen editor for creating and modifying notes.
@@ -61,6 +69,10 @@ fun EditorScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    // Vault notes: block screenshots, screen recording and the Recents thumbnail.
+    SecureWindowEffect(enabled = state.isLocked)
     val (showLabelDialog, setShowLabelDialog) = remember { mutableStateOf(value = false) }
     val (showDeleteDialog, setShowDeleteDialog) = remember { mutableStateOf(value = false) }
     
@@ -72,10 +84,12 @@ fun EditorScreen(
     var showMenu by remember { mutableStateOf(value = false) }
     val scrollState = rememberScrollState()
 
+    var contentFieldValue by remember { mutableStateOf(TextFieldValue(state.content)) }
+
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
-        uri?.let { viewModel.addAttachment(it.toString(), AttachmentType.IMAGE) }
+        uri?.let { viewModel.addImage(it.toString()) }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -85,8 +99,6 @@ fun EditorScreen(
             viewModel.startRecording()
         }
     }
-
-    var contentFieldValue by remember { mutableStateOf(TextFieldValue(state.content)) }
 
     // Sync state content to field value only when state changes externally (e.g. undo/redo)
     LaunchedEffect(state.content) {
@@ -103,7 +115,7 @@ fun EditorScreen(
         viewModel.events.collect { event ->
             when (event) {
                 is EditorUiEvent.NavigateBack -> onNavigateBack()
-                is EditorUiEvent.ShowSnackbar -> { /* Show snackbar */ }
+                is EditorUiEvent.ShowSnackbar -> snackbarHostState.showSnackbar(event.message)
             }
         }
     }
@@ -147,6 +159,7 @@ fun EditorScreen(
 
     Scaffold(
         containerColor = backgroundColor,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { },
@@ -320,43 +333,115 @@ fun EditorScreen(
                 .imePadding()
                 .fillMaxSize()
         ) {
+            var fullScreenImageUri by remember { mutableStateOf<String?>(null) }
+
             if (state.attachments.isNotEmpty()) {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.padding(vertical = 8.dp)
                 ) {
                     items(state.attachments, key = { it.id }) { attachment ->
                         Box(
                             modifier = Modifier
-                                .size(100.dp)
-                                .clip(MaterialTheme.shapes.medium)
+                                .size(110.dp)
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                         ) {
                             if (attachment.type == AttachmentType.IMAGE) {
+                                val imageModel = remember(attachment.localPath) {
+                                    val path = attachment.localPath
+                                    when {
+                                        path.startsWith("content://") || path.startsWith("http") || path.startsWith("file://") -> path
+                                        else -> "file://$path"
+                                    }
+                                }
                                 AsyncImage(
-                                    model = attachment.localPath,
-                                    contentDescription = null,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                    model = ImageRequest.Builder(LocalContext.current)
+                                        .data(imageModel)
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = "Image attachment",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable { fullScreenImageUri = attachment.localPath }
                                 )
                             } else if (attachment.type == AttachmentType.AUDIO) {
                                 IconButton(
                                     onClick = { viewModel.playAudio(attachment) },
                                     modifier = Modifier.fillMaxSize()
                                 ) {
-                                    Icon(Icons.Default.PlayCircle, contentDescription = "Play Audio", modifier = Modifier.size(48.dp))
+                                    Icon(
+                                        Icons.Default.PlayCircle, 
+                                        contentDescription = "Play Audio", 
+                                        modifier = Modifier.size(48.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
                                 }
                             }
                             IconButton(
                                 onClick = { viewModel.deleteAttachment(attachment) },
-                                modifier = Modifier.align(Alignment.TopEnd).size(24.dp)
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(24.dp)
+                                    .background(Color.Black.copy(alpha = 0.5f), CircleShape)
                             ) {
                                 Icon(
                                     Icons.Default.Close, 
                                     contentDescription = "Remove",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.error
+                                    modifier = Modifier.size(14.dp),
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            fullScreenImageUri?.let { path ->
+                Dialog(onDismissRequest = { fullScreenImageUri = null }) {
+                    Card(
+                        shape = RoundedCornerShape(24.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp)
+                    ) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            val previewModel = remember(path) {
+                                when {
+                                    path.startsWith("content://") || path.startsWith("http") || path.startsWith("file://") -> path
+                                    else -> "file://$path"
+                                }
+                            }
+                            AsyncImage(
+                                model = ImageRequest.Builder(LocalContext.current)
+                                    .data(previewModel)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = "Full image preview",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 450.dp)
+                                    .clip(RoundedCornerShape(24.dp))
+                            )
+                            IconButton(
+                                onClick = { fullScreenImageUri = null },
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(12.dp)
+                                    .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+                            ) {
+                                Icon(
+                                    Icons.Default.Close, 
+                                    contentDescription = "Close preview",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }

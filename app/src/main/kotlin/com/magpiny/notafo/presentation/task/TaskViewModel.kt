@@ -167,6 +167,7 @@ class TaskViewModel @Inject constructor(
     fun deleteTask(task: Task, context: android.content.Context) {
         viewModelScope.launch {
             deleteTaskUseCase(task).onSuccess {
+                reminderManager.cancelReminder(task.id)
                 SoundUtils.playDeletionSound(context)
             }.onFailure {
                 _events.emit(TaskUiEvent.ShowSnackbar("Failed to delete task"))

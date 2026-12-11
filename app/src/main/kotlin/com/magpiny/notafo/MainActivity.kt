@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.AlarmManager
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.appcompat.app.AppCompatActivity
@@ -16,7 +17,9 @@ import androidx.compose.runtime.*
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magpiny.notafo.core.BiometricAuthManager
+import com.magpiny.notafo.core.security.VaultSession
 import com.magpiny.notafo.domain.repository.SettingsRepository
+import com.magpiny.notafo.presentation.LaunchRequest
 import com.magpiny.notafo.presentation.MainScreen
 import com.magpiny.notafo.presentation.theme.NotesAppTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -31,6 +34,11 @@ class MainActivity : AppCompatActivity() {
     @Inject
     lateinit var biometricManager: BiometricAuthManager
 
+    @Inject
+    lateinit var vaultSession: VaultSession
+
+    private var launchRequest by mutableStateOf<LaunchRequest?>(null)
+
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { _: Boolean -> }
@@ -39,8 +47,11 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        requestPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        checkExactAlarmPermission()
+        if (savedInstanceState == null) {
+            launchRequest = LaunchRequest.from(intent)
+            requestPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            checkExactAlarmPermission()
+        }
 
         setContent {
             val themeMode by settingsRepository.themeMode.collectAsStateWithLifecycle(initialValue = "System")
@@ -70,19 +81,41 @@ class MainActivity : AppCompatActivity() {
                 useDynamicColor = dynamicColor,
                 fontFamilyName = fontFamily,
             ) {
-                MainScreen(biometricManager = biometricManager)
+                MainScreen(
+                    biometricManager = biometricManager,
+                    vaultSession = vaultSession,
+                    launchRequest = launchRequest,
+                    onLaunchRequestHandled = { launchRequest = null },
+                )
             }
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        LaunchRequest.from(intent)?.let { launchRequest = it }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        vaultSession.onAppForegrounded()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        vaultSession.onAppBackgrounded()
+    }
+
     private fun checkExactAlarmPermission() {
-        val alarmManager = getSystemService(ALARM_SERVICE) as AlarmManager
-        if (!alarmManager.canScheduleExactAlarms()) {
-            val intent = Intent().apply {
-                action = Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM
-                data = Uri.fromParts("package", packageName, null)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val alarmManager = getSystemService(ALARM_SERVICE) as AlarmManager
+            if (!alarmManager.canScheduleExactAlarms()) {
+                val intent = Intent().apply {
+                    action = Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM
+                    data = Uri.fromParts("package", packageName, null)
+                }
+                startActivity(intent)
             }
-            startActivity(intent)
         }
     }
 }

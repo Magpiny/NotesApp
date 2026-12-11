@@ -3,6 +3,7 @@ package com.magpiny.notafo.core
 import android.content.Context
 import android.media.MediaPlayer
 import android.media.audiofx.Visualizer
+import android.util.Log
 import androidx.core.net.toUri
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,8 +27,10 @@ class AudioPlayer @Inject constructor(
 
     fun playFile(file: java.io.File) {
         stop() // Stop existing if any
-        
-        MediaPlayer.create(context, file.toUri()).apply {
+
+        // MediaPlayer.create returns null for missing/corrupt files.
+        val mediaPlayer = MediaPlayer.create(context, file.toUri()) ?: return
+        mediaPlayer.apply {
             player = this
             setOnCompletionListener {
                 _isPlaying.value = false
@@ -58,7 +61,8 @@ class AudioPlayer @Inject constructor(
                 enabled = true
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w("AudioPlayer", "Failed to setup Visualizer", e)
+            visualizer = null
         }
     }
 

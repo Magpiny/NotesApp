@@ -3,6 +3,7 @@ package com.magpiny.notafo.core
 import android.content.Context
 import android.media.RingtoneManager
 import android.net.Uri
+import android.util.Log
 
 object SoundUtils {
     fun playDeletionSound(context: Context) {
@@ -11,7 +12,7 @@ object SoundUtils {
             val r = RingtoneManager.getRingtone(context, notification)
             r.play()
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e("SoundUtils", "Failed to play deletion sound", e)
         }
     }
 }

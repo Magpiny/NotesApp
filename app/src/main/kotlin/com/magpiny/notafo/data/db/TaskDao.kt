@@ -14,11 +14,32 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE id = :id")
     suspend fun getTaskById(id: String): TaskWithSubtasks?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertTask(task: TaskEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertSubtask(subtask: SubtaskEntity)
+
+    @Query("DELETE FROM subtasks WHERE taskId = :taskId")
+    suspend fun deleteSubtasksForTask(taskId: String)
+
+    @Query("DELETE FROM subtasks WHERE taskId = :taskId AND id NOT IN (:keepIds)")
+    suspend fun deleteSubtasksExcept(taskId: String, keepIds: List<String>)
+
+    /**
+     * Atomically saves a task and makes its subtasks match [subtasks] exactly
+     * (new ones inserted, edited ones updated, removed ones deleted).
+     */
+    @Transaction
+    suspend fun upsertTaskWithSubtasks(task: TaskEntity, subtasks: List<SubtaskEntity>) {
+        insertTask(task)
+        if (subtasks.isEmpty()) {
+            deleteSubtasksForTask(task.id)
+        } else {
+            deleteSubtasksExcept(task.id, subtasks.map { it.id })
+            subtasks.forEach { insertSubtask(it) }
+        }
+    }
 
     @Update
     suspend fun updateTask(task: TaskEntity)
@@ -33,7 +54,8 @@ interface TaskDao {
     @Query("SELECT * FROM projects")
     fun getAllProjects(): Flow<List<ProjectEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    // Upsert (not REPLACE) so re-saving a project doesn't SET NULL every task's projectId.
+    @Upsert
     suspend fun insertProject(project: ProjectEntity)
 
     // Focus Sessions
@@ -54,6 +76,7 @@ interface TaskDao {
         SELECT notes.* FROM notes
         JOIN task_note_cross_ref ON notes.id = task_note_cross_ref.noteId
         WHERE task_note_cross_ref.taskId = :taskId
+        AND notes.isLocked = 0
     """)
     fun getNotesForTask(taskId: String): Flow<List<NoteEntity>>
 

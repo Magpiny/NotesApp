@@ -35,4 +35,7 @@
     <string name="monthly">毎月</string>
     <string name="tomorrow">明日</string>
     <string name="clear">クリア</string>
+    <string name="widget_name">Notafo メモ</string>
+    <string name="widget_description">すばやくメモを作成し、最近のメモを開きます</string>
+    <string name="widget_empty">メモはまだありません</string>
 </resources>

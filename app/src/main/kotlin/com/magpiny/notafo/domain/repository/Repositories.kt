@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.Flow
 interface NoteRepository {
     fun getActiveNotes(): Flow<List<Note>>
     fun getArchivedNotes(): Flow<List<Note>>
+
+    /** Trashed notes. Vault notes are returned with title/content redacted. */
     fun getTrashedNotes(): Flow<List<Note>>
     fun getLockedNotes(): Flow<List<Note>>
     fun searchNotes(query: String): Flow<List<Note>>
@@ -17,6 +19,9 @@ interface NoteRepository {
     suspend fun updateNotes(notes: List<Note>): Result<Unit>
     fun getAllLabels(): Flow<List<String>>
     suspend fun moveToTrash(id: String): Result<Unit>
+
+    /** Restores a note from trash in place, without rewriting its (possibly encrypted) content. */
+    suspend fun restoreFromTrash(id: String): Result<Unit>
     suspend fun deleteNote(id: String): Result<Unit>
     suspend fun cleanOldTrash(thresholdMillis: Long): Result<Unit>
 }

@@ -9,6 +9,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -22,8 +23,10 @@ import androidx.navigation.compose.*
 import androidx.navigation.navArgument
 import com.magpiny.notafo.R
 import com.magpiny.notafo.core.BiometricAuthManager
+import com.magpiny.notafo.core.security.VaultSession
 import com.magpiny.notafo.presentation.archive.ArchiveScreen
 import com.magpiny.notafo.presentation.editor.EditorScreen
+import com.magpiny.notafo.presentation.editor.EditorViewModel
 import com.magpiny.notafo.presentation.home.HomeScreen
 import com.magpiny.notafo.presentation.search.SearchScreen
 import com.magpiny.notafo.presentation.settings.SettingsScreen
@@ -38,14 +41,38 @@ import com.magpiny.notafo.presentation.trash.TrashScreen
  * Root scaffold that holds the BottomNavigationBar and hosts the main NavGraph.
  */
 @Composable
-fun MainScreen(biometricManager: BiometricAuthManager) {
+fun MainScreen(
+    biometricManager: BiometricAuthManager,
+    vaultSession: VaultSession,
+    launchRequest: LaunchRequest? = null,
+    onLaunchRequestHandled: () -> Unit = {},
+) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
+    val currentRoute = currentDestination?.route
+
+    // The vault (list + its editor) is a protected area: leaving it re-locks the session.
+    LaunchedEffect(currentRoute) {
+        if (currentRoute != null && !currentRoute.startsWith(VAULT_ROUTE_PREFIX)) {
+            vaultSession.lock()
+        }
+    }
+
+    // Deep links from notifications or home screen widget.
+    LaunchedEffect(launchRequest) {
+        when (launchRequest) {
+            LaunchRequest.NewNote -> navController.navigate("editor")
+            is LaunchRequest.OpenNote -> navController.navigate("editor?noteId=${launchRequest.noteId}")
+            is LaunchRequest.OpenTask -> navController.navigate("task_editor?taskId=${launchRequest.taskId}")
+            null -> return@LaunchedEffect
+        }
+        onLaunchRequestHandled()
+    }
 
     // Hide BottomBar when inside the Editor
-    val showBottomBar = currentDestination?.route?.let { 
-        it.startsWith("editor") || it.startsWith("task_editor") || it.startsWith("task_analytics") || it.startsWith("focus")
+    val showBottomBar = currentRoute?.let { 
+        it.startsWith("editor") || it.startsWith("vault_editor") || it.startsWith("task_editor") || it.startsWith("task_analytics") || it.startsWith("focus")
     } != true
 
     Scaffold(
@@ -134,11 +161,28 @@ fun MainScreen(biometricManager: BiometricAuthManager) {
                 VaultScreen(
                     onNavigateBack = { navController.popBackStack() },
                     onNavigateToEditor = { id ->
-                        val route = if (id != null) "editor?noteId=$id" else "editor"
+                        // Vault notes open in the vault's own editor so Back returns to the Vault.
+                        val route = if (id != null) "vault_editor?noteId=$id" else "vault_editor"
                         navController.navigate(route)
                     },
                     biometricManager = biometricManager
                 )
+            }
+            composable(
+                route = "vault_editor?noteId={noteId}",
+                arguments = listOf(
+                    navArgument(EditorViewModel.ARG_NOTE_ID) {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    },
+                    navArgument(EditorViewModel.ARG_VAULT) {
+                        type = NavType.BoolType
+                        defaultValue = true
+                    }
+                )
+            ) {
+                EditorScreen(onNavigateBack = { navController.popBackStack() })
             }
             composable("tasks") {
                 TaskScreen(
@@ -204,3 +248,5 @@ fun MainScreen(biometricManager: BiometricAuthManager) {
         }
     }
 }
+
+private const val VAULT_ROUTE_PREFIX = "vault"

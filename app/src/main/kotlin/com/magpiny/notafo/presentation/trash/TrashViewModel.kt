@@ -36,7 +36,8 @@ class TrashViewModel @Inject constructor(
 
     fun restoreNote(note: Note) {
         viewModelScope.launch {
-            repository.saveNote(note.copy(isTrashed = false, updatedAt = System.currentTimeMillis()))
+            // In-place restore: vault notes arrive redacted, so re-saving them would wipe their content.
+            repository.restoreFromTrash(note.id)
         }
     }
 

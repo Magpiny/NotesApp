@@ -2,7 +2,14 @@ package com.magpiny.notafo.di
 
 import android.content.Context
 import androidx.room.Room
+import com.magpiny.notafo.core.AttachmentStorage
+import com.magpiny.notafo.core.Constants
+import com.magpiny.notafo.core.LocalAttachmentStorage
+import com.magpiny.notafo.core.security.KeystoreNoteCipher
+import com.magpiny.notafo.core.security.NoteCipher
 import com.magpiny.notafo.data.db.AttachmentDao
+import com.magpiny.notafo.data.db.DatabaseMigrations
+import com.magpiny.notafo.data.db.FtsIntegrityCallback
 import com.magpiny.notafo.data.db.NoteDao
 import com.magpiny.notafo.data.db.NoteDatabase
 import com.magpiny.notafo.data.db.TaskDao
@@ -48,6 +55,14 @@ abstract class AppModule {
     @Singleton
     abstract fun bindAttachmentRepository(impl: AttachmentRepositoryImpl): AttachmentRepository
 
+    @Binds
+    @Singleton
+    abstract fun bindNoteCipher(impl: KeystoreNoteCipher): NoteCipher
+
+    @Binds
+    @Singleton
+    abstract fun bindAttachmentStorage(impl: LocalAttachmentStorage): AttachmentStorage
+
     companion object {
         @Provides
         @Singleton
@@ -55,8 +70,11 @@ abstract class AppModule {
             return Room.databaseBuilder(
                 context,
                 NoteDatabase::class.java,
-                "notes_db"
-            ).build()
+                Constants.DATABASE_NAME
+            )
+                .addMigrations(*DatabaseMigrations.ALL)
+                .addCallback(FtsIntegrityCallback)
+                .build()
         }
 
         @Provides

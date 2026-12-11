@@ -35,4 +35,7 @@
     <string name="monthly">매월</string>
     <string name="tomorrow">내일</string>
     <string name="clear">지우기</string>
+    <string name="widget_name">Notafo 메모</string>
+    <string name="widget_description">빠르게 메모를 만들고 최근 메모로 이동하세요</string>
+    <string name="widget_empty">아직 메모가 없습니다</string>
 </resources>

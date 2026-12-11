@@ -35,13 +35,10 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magpiny.notafo.core.dimensions
 import com.magpiny.notafo.core.formatToReadableDate
+import com.magpiny.notafo.core.parseMarkdown
 import com.magpiny.notafo.core.shareNote
 import com.magpiny.notafo.domain.model.Note
-import com.mikepenz.markdown.m3.Markdown
-import com.mikepenz.markdown.m3.markdownTypography
-import com.mikepenz.markdown.m3.markdownColor
-import com.mikepenz.markdown.model.markdownAnnotator
-import com.mikepenz.markdown.model.markdownAnnotatorConfig
+import com.magpiny.notafo.presentation.components.EmptyState
 
 import com.magpiny.notafo.core.calculateOnColor
 import androidx.compose.ui.res.stringResource
@@ -144,6 +141,19 @@ fun HomeScreen(
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("${stringResource(id = R.string.back)}: ${state.error}")
                 }
+            } else if (state.notes.isEmpty()) {
+                EmptyState(
+                    icon = Icons.Default.EditNote,
+                    title = "No Notes Yet",
+                    message = "Tap + to capture your thoughts, ideas, and reminders.",
+                    actionButton = {
+                        Button(onClick = { onNavigateToEditor(null) }) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.new_note))
+                        }
+                    }
+                )
             } else {
                 if (state.isGridView) {
                     LazyVerticalStaggeredGrid(
@@ -425,23 +435,16 @@ fun NoteCard(
                 Spacer(modifier = Modifier.height(8.dp))
             }
             if (note.content.isNotBlank()) {
-                Box(modifier = Modifier.heightIn(max = 120.dp).padding(horizontal = 4.dp)) {
-                    Markdown(
-                        content = note.content,
-                        colors = markdownColor(text = contentColor),
-                        typography = markdownTypography(
-                            paragraph = MaterialTheme.typography.bodyMedium,
-                            h1 = MaterialTheme.typography.titleMedium,
-                            h2 = MaterialTheme.typography.titleSmall,
-                            h3 = MaterialTheme.typography.titleSmall,
-                            ordered = MaterialTheme.typography.bodyMedium,
-                            bullet = MaterialTheme.typography.bodyMedium,
-                        ),
-                        annotator = markdownAnnotator(
-                            config = markdownAnnotatorConfig(eolAsNewLine = true)
-                        )
-                    )
+                val parsedContent = remember(note.content) {
+                    parseMarkdown(note.content).annotatedString
                 }
+                Text(
+                    text = parsedContent,
+                    style = MaterialTheme.typography.bodyMedium.copy(color = contentColor.copy(alpha = 0.85f)),
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
             }
             
             Spacer(modifier = Modifier.height(12.dp))

@@ -28,4 +28,17 @@ class MarkdownUtilsTest {
         result.annotatedString.text.shouldContain("1. First")
         result.annotatedString.text.shouldContain("2. Second")
     }
+
+    @Test
+    fun `parseMarkdown should handle empty text gracefully`() {
+        val result = parseMarkdown("", stripMarkers = true)
+        result.annotatedString.text.shouldBe("")
+    }
+
+    @Test
+    fun `parseMarkdown offsetMapping for empty text should not throw`() {
+        val result = parseMarkdown("", stripMarkers = true)
+        result.offsetMapping.originalToTransformed(0).shouldBe(0)
+        result.offsetMapping.transformedToOriginal(0).shouldBe(0)
+    }
 }

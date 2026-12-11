@@ -35,4 +35,7 @@
     <string name="monthly">Kila mwezi</string>
     <string name="tomorrow">Kesho</string>
     <string name="clear">Futa</string>
+    <string name="widget_name">Madokezo ya Notafo</string>
+    <string name="widget_description">Unda dokezo haraka na ufungue madokezo yako ya hivi karibuni</string>
+    <string name="widget_empty">Bado hakuna madokezo</string>
 </resources>

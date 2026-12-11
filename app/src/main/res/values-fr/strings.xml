@@ -35,4 +35,7 @@
     <string name="monthly">Mensuel</string>
     <string name="tomorrow">Demain</string>
     <string name="clear">Effacer</string>
+    <string name="widget_name">Notes Notafo</string>
+    <string name="widget_description">Créez rapidement une note et accédez à vos notes récentes</string>
+    <string name="widget_empty">Aucune note pour l\'instant</string>
 </resources>

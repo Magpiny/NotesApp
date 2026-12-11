@@ -55,4 +55,7 @@
     <string name="delete_confirmation_msg">Are you sure you want to delete this note?</string>
     <string name="select_date">Select date</string>
     <string name="select_time">Select time</string>
+    <string name="widget_name">Notafo notes</string>
+    <string name="widget_description">Quickly create a note and jump to your recent notes</string>
+    <string name="widget_empty">No notes yet</string>
 </resources>

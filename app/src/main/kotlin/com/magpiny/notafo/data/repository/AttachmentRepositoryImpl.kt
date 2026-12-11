@@ -1,5 +1,6 @@
 package com.magpiny.notafo.data.repository
 
+import com.magpiny.notafo.core.AttachmentStorage
 import com.magpiny.notafo.data.db.AttachmentDao
 import com.magpiny.notafo.data.mapper.toDomain
 import com.magpiny.notafo.data.mapper.toEntity
@@ -14,7 +15,8 @@ import javax.inject.Singleton
 
 @Singleton
 class AttachmentRepositoryImpl @Inject constructor(
-    private val dao: AttachmentDao
+    private val dao: AttachmentDao,
+    private val storage: AttachmentStorage,
 ) : AttachmentRepository {
 
     override fun getAttachmentsForNote(noteId: String): Flow<List<Attachment>> {
@@ -35,6 +37,7 @@ class AttachmentRepositoryImpl @Inject constructor(
     override suspend fun deleteAttachment(attachment: Attachment): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             dao.deleteAttachment(attachment.toEntity())
+            storage.delete(attachment.localPath)
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)

@@ -5,7 +5,6 @@ import android.media.MediaRecorder
 import android.os.Build
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
-import java.io.FileOutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -28,7 +27,8 @@ class AudioRecorder @Inject constructor(
             setAudioSource(MediaRecorder.AudioSource.MIC)
             setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            setOutputFile(FileOutputStream(outputFile).fd)
+            // Pass the File directly: MediaRecorder manages the descriptor, nothing leaks.
+            setOutputFile(outputFile)
 
             prepare()
             start()
@@ -37,10 +37,16 @@ class AudioRecorder @Inject constructor(
         }
     }
 
+    val isRecording: Boolean get() = recorder != null
+
     fun stop() {
-        recorder?.stop()
-        recorder?.reset()
+        val current = recorder ?: return
         recorder = null
+        try {
+            current.stop()
+        } finally {
+            current.release()
+        }
     }
 
     fun getMaxAmplitude(): Int {

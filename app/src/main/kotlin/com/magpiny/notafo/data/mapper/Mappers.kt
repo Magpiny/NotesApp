@@ -1,7 +1,10 @@
 package com.magpiny.notafo.data.mapper
 
+import com.magpiny.notafo.data.db.Converters
 import com.magpiny.notafo.data.db.NoteEntity
 import com.magpiny.notafo.domain.model.Note
+
+private val converters = Converters()
 
 /**
  * Maps [NoteEntity] to [Note] domain model.
@@ -17,7 +20,7 @@ fun NoteEntity.toDomain(): Note = Note(
     isTrashed = isTrashed,
     isArchived = isArchived,
     isLocked = isLocked,
-    labels = if (labels.isBlank()) emptyList() else labels.split(","),
+    labels = converters.toListString(labels),
     notebookId = notebookId,
     position = position
 )
@@ -36,7 +39,7 @@ fun Note.toEntity(): NoteEntity = NoteEntity(
     isTrashed = isTrashed,
     isArchived = isArchived,
     isLocked = isLocked,
-    labels = labels.joinToString(","),
+    labels = converters.fromListString(labels),
     notebookId = notebookId,
     position = position
 )

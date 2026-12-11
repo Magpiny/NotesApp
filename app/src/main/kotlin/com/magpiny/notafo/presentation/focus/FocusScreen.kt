@@ -1,5 +1,7 @@
 package com.magpiny.notafo.presentation.focus
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -11,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -63,17 +67,47 @@ fun FocusScreen(
             Text(
                 text = if (state.isBreak) "Take a Break" else "Time to Focus",
                 style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold,
                 color = if (state.isBreak) Color(0xFF4CAF50) else MaterialTheme.colorScheme.primary
             )
-            
-            Spacer(modifier = Modifier.height(32.dp))
-            
-            Text(
-                text = formatTime(state.remainingTime),
-                style = MaterialTheme.typography.displayLarge,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+
+            Spacer(modifier = Modifier.height(36.dp))
+
+            val totalTimeMs = remember(state.isBreak) { if (state.isBreak) 5 * 60 * 1000L else 25 * 60 * 1000L }
+            val targetProgress = (state.remainingTime.toFloat() / totalTimeMs.toFloat()).coerceIn(0f, 1f)
+            val animatedProgress by animateFloatAsState(
+                targetValue = targetProgress,
+                animationSpec = tween(durationMillis = 500),
+                label = "TimerProgress"
             )
-            
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(260.dp)
+            ) {
+                CircularProgressIndicator(
+                    progress = { animatedProgress },
+                    modifier = Modifier.fillMaxSize(),
+                    color = if (state.isBreak) Color(0xFF4CAF50) else MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    strokeWidth = 12.dp,
+                    strokeCap = StrokeCap.Round
+                )
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = formatTime(state.remainingTime),
+                        style = MaterialTheme.typography.displayLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (state.isRunning) (if (state.isBreak) "Resting" else "In Progress") else "Paused",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(48.dp))
             
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -90,13 +124,19 @@ fun FocusScreen(
                 )
             }
             
-            Spacer(modifier = Modifier.height(64.dp))
+            Spacer(modifier = Modifier.height(48.dp))
             
-            Text(
-                text = "Sessions completed today: ${state.sessionCount}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = MaterialTheme.shapes.medium
+            ) {
+                Text(
+                    text = "Sessions completed today: ${state.sessionCount}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
         }
     }
 }
